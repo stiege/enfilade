@@ -106,9 +106,10 @@ class EnfiladeAlgorithm(QgsProcessingAlgorithm):
         self._add_depth_parameters()
         self._add(
             QgsProcessingParameterEnum(self.METHOD, "Method", METHODS, defaultValue=BACKENDS.index("wgpu")),
-            "Exact searches from every cell. The estimates scale to millions of cells, with node "
-            "counts within about 3% at the default precision. The GPU method works with NVIDIA, AMD, "
-            "Intel and Apple graphics.")
+            "Exact searches from every cell; use it for buildings and small areas, where estimated "
+            "integration can be far off. The estimates scale to millions of cells, with node counts within "
+            "about 3% at the default precision. The GPU method has been run on NVIDIA and Apple graphics; "
+            "others should work.")
         self._add(
             QgsProcessingParameterNumber(
                 self.PRECISION, "Estimate precision", QgsProcessingParameterNumber.Integer, 10,

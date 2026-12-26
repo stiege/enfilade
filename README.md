@@ -36,22 +36,24 @@ end to the other.*
 
 ## Get the plugin
 
-You need QGIS 3.28 or later, including QGIS 4. For now you build the plugin
-yourself, on the kind of computer you'll use it on. For that you need [Rust](https://rustup.rs), [uv](https://docs.astral.sh/uv/) and
-[just](https://just.systems).
+You need QGIS 3.28 or later, including QGIS 4, on Linux, Windows or a Mac.
 
-```sh
-git clone https://github.com/stiege/enfilade
-cd enfilade
-just build      # compile the engine
-just package    # write dist/enfilade-<version>-<platform>.zip
-```
-
-Then in QGIS: *Plugins → Manage and Install Plugins → Install from ZIP*. The
+**[Download the latest release](https://github.com/stiege/enfilade/releases/latest)**
+(`enfilade-….zip`; the same file works on all three). Then in QGIS: *Plugins →
+Manage and Install Plugins → Install from ZIP*. The
 [illustrated guide](docs/GUIDE.md) shows each step.
 
-This version has been tested on Linux x86_64 with QGIS 3.34, 3.44 and 4.4. An
-earlier one ran on macOS on Apple Silicon. Windows is untested.
+To have QGIS tell you about new versions, install it from its address instead. In
+the same window, open *Settings*, add a plugin repository with this address, and
+Enfilade appears under *All*:
+
+```
+https://github.com/stiege/enfilade/releases/latest/download/plugins.xml
+```
+
+Every release is tested in QGIS 3.44 and 4.4 before it's published. Those tests
+don't use a GPU. The GPU method has been run on NVIDIA and Apple GPUs; others
+should work, but haven't been tried.
 
 ## Use
 
@@ -78,20 +80,30 @@ them, the size and time model, the output columns and troubleshooting.
 ## Limits
 
 - The large-scale backends estimate the global measures. At the default
-  precision (p=10), node counts are within about 3%. Connectivity and control
-  are exact in every backend.
+  precision (p=10), node counts are within about 3%. Integration values can be
+  far off in small areas: use the `exact` backend there. Connectivity and
+  control are exact in every backend.
 - The wgpu backend holds up to 33.5M cells at p=10, if the GPU has the memory.
 - Pockets of space enclosed by buildings are kept as separate components, with
   extreme integration values. Filter them on `Visual Component Size`.
 
 ## Development
 
+To build the plugin yourself you need [Rust](https://rustup.rs),
+[uv](https://docs.astral.sh/uv/) and [just](https://just.systems).
+
 ```sh
-just test       # engine tests (Rust and Python)
-just demo       # run the packaged plugin on a synthetic office, headless
+just build       # compile the engine
+just package     # write dist/enfilade-<version>-<platform>.zip, for this kind of computer
+just test        # engine tests (Rust and Python)
+just demo        # run the packaged plugin on a synthetic office, headless
 just test-plugin # plugin tests inside QGIS; run `just demo` first
-just build-cuda # optional NVIDIA backend; needs nvcc, targets RTX 30-series and later
+just build-cuda  # optional NVIDIA backend; needs nvcc, targets RTX 30-series and later
 ```
+
+To release, set the version in `plugin/enfilade/metadata.txt`, describe it at the
+top of `CHANGELOG.md`, and push a tag such as `v0.3.0`. GitHub builds it, tests it
+and publishes it.
 
 | Path | Contents |
 |---|---|

@@ -13,6 +13,6 @@ homepage=https://github.com/stiege/enfilade
 tags=visibility,space syntax,vga,depthmapx,gpu,processing
 category=Analysis
 icon=icon.png
-experimental=True
+experimental=False
 deprecated=False
 hasProcessingProvider=yes

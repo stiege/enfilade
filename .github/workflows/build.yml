@@ -1,10 +1,11 @@
 # Compiles and tests the engine on each system, packs one plugin zip that works on all of
-# them, and tests that zip inside QGIS.
+# them, and tests that zip inside QGIS. For a tag such as v0.3.0, then publishes it.
 name: Build
 
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -117,16 +118,19 @@ jobs:
           qgis/qgis:${{ matrix.qgis }} python3 tests/plugin_checks.py
 
   qgis-mac:
-    name: QGIS (Mac, ${{ matrix.chip }})
+    name: QGIS (Mac, ${{ matrix.chip }}, ${{ matrix.cask }})
     needs: plugin
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    # GitHub often has no Apple Silicon machine free, so a release doesn't wait for that one
+    continue-on-error: ${{ matrix.chip == 'Apple Silicon' }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { chip: Apple Silicon, runner: macos-latest, cask: qgis }
+          - { chip: Intel, runner: macos-15-intel, cask: qgis }
           - { chip: Intel, runner: macos-15-intel, cask: qgis@ltr }
+          - { chip: Apple Silicon, runner: macos-latest, cask: qgis }
     env:
       ENFILADE_NO_GPU: "1"
     steps:
@@ -137,7 +141,7 @@ jobs:
       - run: brew install --cask ${{ matrix.cask }}
       - run: |
           app=$(ls -d /Applications/QGIS*.app | head -1)
-          file "$app"/Contents/MacOS/* | head
+          find "$app/Contents" -name 'libqoffscreen*'
           QGIS_APP="$app" sh demo/plugins/enfilade/enfilade python tests/plugin_checks.py
 
   qgis-windows:
@@ -157,3 +161,27 @@ jobs:
           $python = Get-Item "C:\Program Files\QGIS*\bin\python-qgis-ltr.bat" | Select-Object -First 1
           & $python.FullName tests/plugin_checks.py
           exit $LASTEXITCODE
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [plugin, qgis-linux, qgis-mac, qgis-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: enfilade-plugin, path: dist }
+      - name: Publish
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          zip="dist/enfilade-$version.zip"
+          test -f "$zip" || { echo "The tag says $version, but the build made $(ls dist)"; exit 1; }
+          python3 scripts/plugin_repository.py "$zip" "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
+          # This version's part of the change log
+          awk -v heading="## $version" '$0 == heading {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "CHANGELOG.md says nothing about $version"; exit 1; }
+          gh release create "$GITHUB_REF_NAME" "$zip" dist/plugins.xml --title "Enfilade $version" --notes-file notes.md --verify-tag

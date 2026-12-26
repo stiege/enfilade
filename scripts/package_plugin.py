@@ -7,7 +7,7 @@ Package the QGIS plugin as an installable zip with the compiled engine bundled.
 
 Each engine goes in lib/<platform>/vga_core/, and the plugin loads the one for
 the computer it's on, so one zip can serve several platforms. Writes
-dist/enfilade-<version>-<platforms>.zip.
+dist/enfilade-<version>.zip, or enfilade-<version>-<platform>.zip for just one.
 
 Install in QGIS: Plugins → Manage and Install Plugins → Install from ZIP.
 """
@@ -62,7 +62,8 @@ def main():
             shutil.copy2(module, package / module.name)
             (package / "__init__.py").write_text("from .vga_core import *  # noqa: F401,F403\n", encoding="utf-8")
         args.out.mkdir(parents=True, exist_ok=True)
-        zip_base = args.out / f"enfilade-{version}-{'+'.join(sorted(engines))}"
+        only = f"-{next(iter(engines))}" if len(engines) == 1 else ""
+        zip_base = args.out / f"enfilade-{version}{only}"
         path = Path(shutil.make_archive(str(zip_base), "zip", tmp, "enfilade"))
     print(f"Wrote {path} ({path.stat().st_size / 1e6:.1f} MB)")
 

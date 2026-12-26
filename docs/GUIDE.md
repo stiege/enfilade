@@ -5,8 +5,9 @@ office in `examples/office/`. The screenshots are from QGIS 3.34.
 
 ## Install
 
-You need the plugin zip for your computer. See
-[Get the plugin](../README.md#get-the-plugin) in the README.
+Download `enfilade-….zip` from the
+[latest release](https://github.com/stiege/enfilade/releases/latest). It works on
+Linux, Windows and Macs. Don't unzip it.
 
 **1.** In QGIS, open *Plugins → Manage and Install Plugins*.
 

@@ -6,7 +6,7 @@ enough for whole cities. It places a regular grid of points over open space
 other, and computes the standard space syntax visibility measures for every
 point. Global measures (mean depth, integration) use HyperBall, a GPU
 estimate that scales to millions of points; for small areas the `exact`
-backend gives depthmapX's values exactly.
+backend calculates them without estimating.
 
 This file is for people and for AI assistants driving the plugin. To find the
 plugin folder, open *Settings → User Profiles → Open Active Profile Folder* in
@@ -93,13 +93,18 @@ Other layers are reprojected to it.
 ## Choosing settings
 
 - **Backend.** `exact` for buildings and anything under ~100k cells: a full
-  search from every cell, identical to depthmapX, no estimation noise.
+  search from every cell, with no estimation. It matches depthmapX, except where
+  depthmapX [misplaces sightlines](https://github.com/SpaceGroupUCL/depthmapX/issues/467)
+  when it saves a graph.
   `wgpu` for anything bigger: the GPU (Metal on a Mac). `cpu` is the same
   estimate without a GPU and much slower. `cuda` is NVIDIA-only and not
   available on a Mac.
-- **Precision.** p=10 is the default and the validated sweet spot (against
-  depthmapX: Integration [HH] R² = 0.996, ~1% median error; node counts ~3%).
-  p=12 is ~1.6% on counts but needs 4× the memory and ~3.8× the time.
+- **Precision.** p=10 is the default. Node counts are within about 3%, and mean
+  depth is usually within about 2%. Integration [HH] depends on the size of the area. In 20
+  test areas its median error was 1–2% for a radius of 750 m or more, but 3–77%
+  in smaller ones, where nearly everything is a step or two away. Use `exact`
+  there. p=12 roughly halves the errors, but needs 4× the memory and ~3.8× the
+  time.
 - **Radius and depth.** With a depth limit of 3, use a radius of at least
   150 m in a city: 100 m left sightline streak artefacts in Singapore, 150 m
   matched 300 m. Keep to about 5 steps for part of a city: beyond that, results

@@ -42,6 +42,11 @@ Darwin)
 	export DYLD_LIBRARY_PATH="$frameworks${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
 	export PYTHONHOME="$frameworks"
 	export QGIS_APP="$app"
+	# QGIS 4 doesn't tell its Python where Qt's plugins are, and Qt stops without them
+	platforms=$(find "$app/Contents" -type d -name platforms | head -n 1)
+	if [ -n "$platforms" ]; then
+		export QT_PLUGIN_PATH="$(dirname "$platforms")"
+	fi
 	;;
 *)
 	py=${QGIS_PYTHON:-python3}
