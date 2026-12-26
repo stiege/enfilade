@@ -117,10 +117,16 @@ jobs:
           qgis/qgis:${{ matrix.qgis }} python3 tests/plugin_checks.py
 
   qgis-mac:
-    name: QGIS (Mac)
+    name: QGIS (Mac, ${{ matrix.chip }})
     needs: plugin
-    runs-on: macos-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { chip: Apple Silicon, runner: macos-latest, cask: qgis }
+          - { chip: Intel, runner: macos-15-intel, cask: qgis@ltr }
     env:
       ENFILADE_NO_GPU: "1"
     steps:
@@ -128,7 +134,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: enfilade-plugin, path: dist }
       - run: python3 -m zipfile -e dist/*.zip demo/plugins
-      - run: brew install --cask qgis
+      - run: brew install --cask ${{ matrix.cask }}
       - run: |
           app=$(ls -d /Applications/QGIS*.app | head -1)
           file "$app"/Contents/MacOS/* | head
