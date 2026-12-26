@@ -91,6 +91,23 @@ fn unknown_methods_are_refused() {
     assert!(Method::named("magic").unwrap_err().contains("expected"));
 }
 
+/// As in a long QGIS session, and with two at a time.
+#[cfg(feature = "wgpu")]
+#[test]
+fn the_gpu_survives_many_runs() {
+    if !portable::available() {
+        eprintln!("skipped: no GPU");
+        return;
+    }
+    let graph = random_graph(300, 10);
+    let expected = estimate(&graph, Method::Wgpu, &NO_LIMIT);
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| (0..15).for_each(|_| assert_eq!(estimate(&graph, Method::Wgpu, &NO_LIMIT), expected)));
+        }
+    });
+}
+
 /// Splitting the counters over several buffers only changes where they are.
 #[cfg(feature = "wgpu")]
 #[test]

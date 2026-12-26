@@ -13,7 +13,8 @@ use crate::edge::Sums;
 use crate::graph::VisibilityGraph;
 use crate::hll::{self, Estimator};
 use std::ops::Range;
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use wgpu::util::DeviceExt;
 use wgpu::{BindGroup, BindGroupLayout, Buffer, BufferUsages, ComputePipeline};
 
@@ -46,14 +47,26 @@ struct Gpu {
     binding_limit: u64,
     device: wgpu::Device,
     queue: wgpu::Queue,
+    /// Held while allocating: the device keeps one stack of error scopes for all threads.
+    allocating: Mutex<()>,
+    /// Set if the driver drops the device, after a crash or a reset for example.
+    lost: Arc<AtomicBool>,
 }
 
 impl Gpu {
+    /// The GPU, opened the first time and then shared. Opening it for every run fails after about
+    /// ten: NVIDIA's driver stops answering, and Vulkan offers a software renderer instead. Some
+    /// drivers also crash if two threads open it at once, and QGIS can run two analyses together.
+    fn shared() -> Result<Arc<Self>, String> {
+        static GPU: Mutex<Option<Arc<Gpu>>> = Mutex::new(None);
+        let mut opened = GPU.lock().unwrap_or_else(PoisonError::into_inner);
+        match &*opened {
+            Some(gpu) if !gpu.lost.load(Ordering::Relaxed) => Ok(gpu.clone()),
+            _ => Ok(opened.insert(Arc::new(Self::open()?)).clone()),
+        }
+    }
+
     fn open() -> Result<Self, String> {
-        // Some Vulkan drivers crash if two threads look for GPUs at once, and QGIS can run two
-        // analyses at the same time
-        static OPENING: Mutex<()> = Mutex::new(());
-        let _turn = OPENING.lock().unwrap_or_else(PoisonError::into_inner);
         // PRIMARY is Vulkan, Metal and DX12. OpenGL is slow to look for and lacks the limits needed.
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::PRIMARY,
@@ -65,8 +78,12 @@ impl Gpu {
         }))
         .ok_or("no GPU found with Vulkan, Metal or DirectX 12")?;
         let limits = adapter.limits();
-        let name = adapter.get_info().name;
-        eprintln!("    [hyperball] GPU: {name} ({:?})", adapter.get_info().backend);
+        let info = adapter.get_info();
+        let name = info.name;
+        if info.device_type == wgpu::DeviceType::Cpu {
+            return Err(format!("no GPU found, only '{name}', which runs on the processor"));
+        }
+        eprintln!("    [hyperball] GPU: {name} ({:?})", info.backend);
         let binding_limit = (limits.max_storage_buffer_binding_size as u64).min(limits.max_buffer_size);
         let wanted = wgpu::DeviceDescriptor {
             label: Some("enfilade"),
@@ -76,7 +93,10 @@ impl Gpu {
         };
         let (device, queue) = pollster::block_on(adapter.request_device(&wanted, None))
             .map_err(|e| format!("could not open '{name}': {e}"))?;
-        Ok(Gpu { name, binding_limit, device, queue })
+        let lost = Arc::new(AtomicBool::new(false));
+        let flag = lost.clone();
+        device.set_device_lost_callback(move |_, _| flag.store(true, Ordering::Relaxed));
+        Ok(Gpu { name, binding_limit, device, queue, allocating: Mutex::new(()), lost })
     }
 
     fn empty(&self, label: &str, bytes: u64, usage: BufferUsages) -> Buffer {
@@ -101,6 +121,7 @@ impl Gpu {
 
     /// Run something that allocates, and report running out of memory as an error.
     fn allocating<T>(&self, allocate: impl FnOnce() -> T) -> Result<T, String> {
+        let _turn = self.allocating.lock().unwrap_or_else(PoisonError::into_inner);
         self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let made = allocate();
         self.wait();
@@ -387,7 +408,7 @@ fn binding_layout(gpu: &Gpu) -> BindGroupLayout {
 
 pub struct WgpuBackend<'a> {
     graph: &'a VisibilityGraph,
-    gpu: Gpu,
+    gpu: Arc<Gpu>,
     kernels: Kernels,
     buffers: Buffers,
     encoded: EncodedGraph,
@@ -401,7 +422,7 @@ impl<'a> WgpuBackend<'a> {
     /// `shard_limit` caps the size of a shard below what the GPU allows. Tests use it to get
     /// several shards from a small graph.
     pub fn new(graph: &'a VisibilityGraph, precision: u8, shard_limit: Option<u64>) -> Result<Self, String> {
-        let gpu = Gpu::open()?;
+        let gpu = Gpu::shared()?;
         let counter_bytes = hll::bytes_per_counter(precision);
         let limit = shard_limit.map_or(gpu.binding_limit, |limit| limit.min(gpu.binding_limit));
         let shards = Shards::plan(graph.n_nodes(), counter_bytes, limit, &gpu.name)?;
@@ -507,5 +528,5 @@ fn to_f32(values: &[f64]) -> Vec<f32> {
 /// Whether there's a GPU to test on.
 #[cfg(test)]
 pub fn available() -> bool {
-    Gpu::open().is_ok()
+    Gpu::shared().is_ok()
 }
