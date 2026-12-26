@@ -313,7 +313,7 @@ class Problems(unittest.TestCase):
     def test_cuda_missing(self):
         import vga_core
         try:
-            vga_core.gpu_vram_info()
+            vga_core.HyperBall.check("cuda")
         except RuntimeError:
             self.assert_fails("CUDA method isn't available", METHOD=CUDA)
         else:

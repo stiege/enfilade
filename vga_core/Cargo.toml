@@ -34,13 +34,3 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 # sets cfg(cuda) off macOS), so the same pyproject features build everywhere.
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 cudarc = { version = "0.16", optional = true, features = ["cuda-12010"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-libc = "0.2"
-
-[dev-dependencies]
-criterion = { version = "0.5", features = ["html_reports"] }
-
-[[bench]]
-name = "hyperball_bench"
-harness = false

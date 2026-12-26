@@ -11,8 +11,8 @@ modified in 2026. depthmapX is licensed under the GPL, version 3 or later.
 
 | Here | From depthmapX | Copyright |
 |---|---|---|
-| `vga_core/src/sparksieve.rs` | `salalib/sparksieve2.cpp`, `salalib/pointdata.cpp` | University College London, Alasdair Turner, Tasos Varoudis |
-| `vga_core/src/geometry.rs`, `vga_core/src/grid.rs` (line and cell tests) | `salalib/spacepix.cpp`, `genlib/p2dpoly.cpp`, `salalib/pointdata.cpp` | University College London, Alasdair Turner, Tasos Varoudis |
+| `vga_core/src/visibility/` | `salalib/sparksieve2.cpp`, `salalib/pointdata.cpp` | University College London, Alasdair Turner, Tasos Varoudis |
+| `vga_core/src/geometry.rs`, `vga_core/src/visibility/obstacles.rs` (line and cell tests) | `salalib/spacepix.cpp`, `genlib/p2dpoly.cpp`, `salalib/pointdata.cpp` | University College London, Alasdair Turner, Tasos Varoudis |
 | `vga_core/src/metrics.rs` (measure definitions) | `genlib/pafmath.h`, `salalib/vgamodules/` | Alasdair Turner, University College London, Tasos Varoudis, Petros Koutsolampros |
 
 Enfilade is a separate project, not affiliated with or endorsed by the

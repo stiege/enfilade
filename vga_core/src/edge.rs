@@ -6,27 +6,44 @@
 //! of the median node's reach falls below half of its peak. The step before that
 //! is kept, so a run can stop there or carry on without losing it.
 
-/// Result state at one step: (step, cardinalities, distance sums, entropy sums).
-pub type Snapshot = (usize, Vec<f64>, Vec<f64>, Vec<f64>);
+use crate::components::Components;
 
-const GROWTH_THRESHOLD: f64 = 0.5; // of peak growth
+/// Share of peak growth below which reach has stopped growing.
+const STILL_GROWING: f64 = 0.5;
 const WARM_UP_STEPS: usize = 3;
+
+/// Totals over the steps so far, for each node.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sums {
+    /// Steps to each node reached, added up.
+    pub depths: Vec<f64>,
+    /// s log2 s for the number of nodes s newly reached at each step, added up. Gives the entropy.
+    pub shells: Vec<f64>,
+}
+
+/// The state of a run after one of its steps.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Snapshot {
+    pub step: usize,
+    /// Nodes each node has reached, itself included.
+    pub reached: Vec<f64>,
+    pub sums: Sums,
+}
 
 /// What a run reports after each step.
 #[derive(Clone, Copy, Debug)]
-pub struct Step {
+pub struct Progress {
     pub step: usize,
-    /// Share of the largest connected area that its median node has reached.
+    /// Share of the largest component that its median node has reached.
     pub reach: f64,
     /// Set once the edge has been reached: the last step before it.
     pub edge_step: Option<usize>,
 }
 
 /// Called after each step; return true to stop the run.
-pub type OnStep<'a> = Box<dyn FnMut(Step) -> bool + Send + 'a>;
+pub type OnStep<'a> = Box<dyn FnMut(Progress) -> bool + Send + 'a>;
 
 pub struct EdgeWatch<'a> {
-    enabled: bool,
     stop_at_edge: bool,
     on_step: Option<OnStep<'a>>,
     previous_median: f64,
@@ -39,7 +56,6 @@ pub struct EdgeWatch<'a> {
 impl<'a> EdgeWatch<'a> {
     pub fn new(stop_at_edge: bool, on_step: Option<OnStep<'a>>) -> Self {
         EdgeWatch {
-            enabled: true,
             stop_at_edge,
             on_step,
             previous_median: 0.0,
@@ -50,81 +66,61 @@ impl<'a> EdgeWatch<'a> {
         }
     }
 
-    /// Run to the requested depth and report nothing.
-    pub fn off() -> Self {
-        EdgeWatch { enabled: false, ..EdgeWatch::new(false, None) }
-    }
-
-    /// Look at the reach after a step. `sums` fetches the distance and entropy sums,
-    /// and is only called if they're needed. Returns true if the run should stop.
+    /// Look at how far nodes have reached after a step. `sums` fetches the sums, and is only
+    /// called if they're needed. Returns true if the run should stop.
     pub fn after_step(
         &mut self,
         step: usize,
-        cardinalities: &[f64],
-        comp_id: &[u32],
-        comp_sizes: &[usize],
-        sums: impl FnOnce() -> Result<(Vec<f64>, Vec<f64>), String>,
+        reached: &[f64],
+        components: &Components,
+        sums: impl FnOnce() -> Result<Sums, String>,
     ) -> Result<bool, String> {
-        if !self.enabled || comp_sizes.is_empty() {
-            return Ok(false);
+        let Some(largest) = components.largest() else { return Ok(false) };
+        let median = median_in(largest, reached, components);
+        if self.still_growing(step, median) {
+            self.before_edge = Some(Snapshot { step, reached: reached.to_vec(), sums: sums()? });
         }
-        let largest = (0..comp_sizes.len()).max_by_key(|&c| comp_sizes[c]).unwrap_or(0);
-        let median = median_in_component(cardinalities, comp_id, largest as u32);
-        self.look_for_edge(step, median, cardinalities, sums)?;
-        let report = Step {
+        let progress = Progress {
             step,
-            reach: (median / comp_sizes[largest] as f64).min(1.0),
+            reach: (median / components.sizes[largest as usize] as f64).min(1.0),
             edge_step: self.edge_step,
         };
-        let asked_to_stop = self.on_step.as_mut().map_or(false, |f| f(report));
+        let asked_to_stop = self.on_step.as_mut().is_some_and(|report| report(progress));
         self.stopped = asked_to_stop || (self.stop_at_edge && self.edge_step.is_some());
         Ok(self.stopped)
     }
 
-    /// Keep this step while reach is still growing; note the edge once it isn't.
-    fn look_for_edge(
-        &mut self,
-        step: usize,
-        median: f64,
-        cardinalities: &[f64],
-        sums: impl FnOnce() -> Result<(Vec<f64>, Vec<f64>), String>,
-    ) -> Result<(), String> {
-        let still_growing = self.still_growing(step, median);
-        if step <= WARM_UP_STEPS || self.edge_step.is_some() {
-            return Ok(());
-        }
-        if still_growing {
-            let (distances, entropies) = sums()?;
-            self.before_edge = Some((step, cardinalities.to_vec(), distances, entropies));
-        } else {
-            self.edge_step = self.before_edge.as_ref().map(|s| s.0);
-        }
-        Ok(())
-    }
-
-    /// Whether the median reach grew by at least half its fastest growth so far.
+    /// Whether reach is still growing after the warm-up, so this step is worth keeping. Notes
+    /// the edge the first time it isn't.
     fn still_growing(&mut self, step: usize, median: f64) -> bool {
         let growth = median - self.previous_median;
         self.previous_median = median;
         if step >= 2 {
             self.peak_growth = self.peak_growth.max(growth);
         }
-        growth >= GROWTH_THRESHOLD * self.peak_growth
+        if step <= WARM_UP_STEPS || self.edge_step.is_some() {
+            return false;
+        }
+        let growing = growth >= STILL_GROWING * self.peak_growth;
+        if !growing {
+            self.edge_step = self.before_edge.as_ref().map(|s| s.step);
+        }
+        growing
     }
 
-    /// Settle the final result. A run stopped at the edge ends with the step before it;
-    /// one that carried on keeps that step as an extra snapshot. The returned flag says
-    /// whether the result is cut short of the whole component.
-    pub fn finish(self, last: Snapshot, snapshots: &mut Vec<Snapshot>) -> (Snapshot, bool) {
+    /// Settle the final result. A run stopped at the edge ends with the step before it; one
+    /// that carried on keeps that step as an extra checkpoint. The returned flag says whether
+    /// the result is cut short, with some nodes left to reach.
+    pub fn finish(self, last: Snapshot, checkpoints: &mut Vec<Snapshot>) -> (Snapshot, bool) {
         let before_edge = self.before_edge.filter(|_| self.edge_step.is_some());
         match before_edge {
             Some(snapshot) if self.stopped => {
-                snapshots.retain(|s| s.0 <= snapshot.0);
+                checkpoints.retain(|c| c.step <= snapshot.step);
                 (snapshot, true)
             }
             Some(snapshot) => {
-                if !snapshots.iter().any(|s| s.0 == snapshot.0) {
-                    snapshots.push(snapshot);
+                if !checkpoints.iter().any(|c| c.step == snapshot.step) {
+                    checkpoints.push(snapshot);
                 }
                 (last, false)
             }
@@ -133,13 +129,9 @@ impl<'a> EdgeWatch<'a> {
     }
 }
 
-fn median_in_component(cardinalities: &[f64], comp_id: &[u32], component: u32) -> f64 {
-    let mut values: Vec<f64> = comp_id
-        .iter()
-        .zip(cardinalities)
-        .filter(|(&c, _)| c == component)
-        .map(|(_, &v)| v)
-        .collect();
+fn median_in(component: u32, values: &[f64], components: &Components) -> f64 {
+    let in_component = components.of_node.iter().zip(values).filter(|(&c, _)| c == component);
+    let mut values: Vec<f64> = in_component.map(|(_, &value)| value).collect();
     let middle = values.len() / 2;
     *values.select_nth_unstable_by(middle, f64::total_cmp).1
 }
@@ -148,65 +140,77 @@ fn median_in_component(cardinalities: &[f64], comp_id: &[u32], component: u32) -
 mod tests {
     use super::*;
 
-    /// Feed a watch the reach of a single 1000-node component; returns (watch, last step run).
-    fn run<'a>(mut watch: EdgeWatch<'a>, reach: &[f64]) -> (EdgeWatch<'a>, usize) {
-        let comp_id = vec![0u32; 1000];
-        for (i, &r) in reach.iter().enumerate() {
-            let step = i + 1;
-            let sums = || Ok((vec![step as f64; 1000], vec![0.0; 1000]));
-            if watch.after_step(step, &vec![r; 1000], &comp_id, &[1000], sums).unwrap() {
+    const NODES: usize = 1000;
+    // Growth peaks at 200 a step, then drops to 50 at step 7
+    const REACH: [f64; 9] = [10.0, 60.0, 200.0, 400.0, 600.0, 800.0, 850.0, 900.0, 1000.0];
+
+    /// Show a watch the reach of one component step by step; returns it and the last step run.
+    fn run(watch: EdgeWatch<'_>) -> (EdgeWatch<'_>, usize) {
+        run_through(&REACH, watch)
+    }
+
+    fn run_through<'a>(reach: &[f64], mut watch: EdgeWatch<'a>) -> (EdgeWatch<'a>, usize) {
+        let components = Components { of_node: vec![0; NODES], sizes: vec![NODES] };
+        for (&reach, step) in reach.iter().zip(1..) {
+            if watch.after_step(step, &[reach; NODES], &components, || Ok(Sums::default())).unwrap() {
                 return (watch, step);
             }
         }
         (watch, reach.len())
     }
 
-    fn last(step: usize) -> Snapshot {
-        (step, vec![1000.0; 1000], vec![0.0; 1000], vec![0.0; 1000])
+    #[test]
+    fn the_edge_is_where_growth_halves_leaving_out_the_first_step() {
+        // Grows by 500, which doesn't count, then 100, 100, 60, 60 and 40
+        let (watch, step) = run_through(&[500.0, 600.0, 700.0, 760.0, 820.0, 860.0], EdgeWatch::new(true, None));
+        assert_eq!(step, 6);
+        assert_eq!(watch.finish(at(6), &mut Vec::new()).0.step, 5);
     }
 
-    // Growth peaks at 200 a step, then drops to 50 at step 7
-    const REACH: [f64; 9] = [10.0, 60.0, 200.0, 400.0, 600.0, 800.0, 850.0, 900.0, 1000.0];
+    fn at(step: usize) -> Snapshot {
+        Snapshot { step, ..Snapshot::default() }
+    }
+
+    fn stopping_at(step: usize) -> EdgeWatch<'static> {
+        EdgeWatch::new(false, Some(Box::new(move |p| p.step == step)))
+    }
 
     #[test]
     fn stops_at_the_edge_when_asked() {
-        let (watch, step) = run(EdgeWatch::new(true, None), &REACH);
+        let (watch, step) = run(EdgeWatch::new(true, None));
         assert_eq!(step, 7);
-        let (result, cut_short) = watch.finish(last(7), &mut Vec::new());
-        assert_eq!((result.0, cut_short), (6, true));
+        let (result, cut_short) = watch.finish(at(7), &mut Vec::new());
+        assert_eq!((result.step, cut_short), (6, true));
     }
 
     #[test]
     fn carrying_on_keeps_the_step_before_the_edge() {
         let mut seen = Vec::new();
-        let on_step = Box::new(|s: Step| { seen.push(s.edge_step); false });
-        let (watch, step) = run(EdgeWatch::new(false, Some(on_step)), &REACH);
+        let (watch, step) = run(EdgeWatch::new(false, Some(Box::new(|p| {
+            seen.push(p.edge_step);
+            false
+        }))));
         assert_eq!(step, 9);
-        let mut snapshots = Vec::new();
-        let (result, cut_short) = watch.finish(last(9), &mut snapshots);
-        assert_eq!((result.0, cut_short), (9, false));
-        assert_eq!(snapshots.iter().map(|s| s.0).collect::<Vec<_>>(), [6]);
+        let mut checkpoints = Vec::new();
+        let (result, cut_short) = watch.finish(at(9), &mut checkpoints);
+        assert_eq!((result.step, cut_short), (9, false));
+        assert_eq!(checkpoints.iter().map(|c| c.step).collect::<Vec<_>>(), [6]);
         assert_eq!(seen, [None, None, None, None, None, None, Some(6), Some(6), Some(6)]);
     }
 
     #[test]
     fn stopping_by_hand_after_the_edge_goes_back_to_it() {
-        let (watch, step) = run(EdgeWatch::new(false, Some(Box::new(|s: Step| s.step == 8))), &REACH);
+        let (watch, step) = run(stopping_at(8));
         assert_eq!(step, 8);
-        let mut snapshots = vec![last(3), last(8)];
-        assert_eq!(watch.finish(last(8), &mut snapshots).0 .0, 6);
-        assert_eq!(snapshots.len(), 1, "steps past the edge are dropped");
+        let mut checkpoints = vec![at(3), at(8)];
+        assert_eq!(watch.finish(at(8), &mut checkpoints).0.step, 6);
+        assert_eq!(checkpoints, [at(3)], "steps past the edge are dropped");
     }
 
     #[test]
     fn stopping_by_hand_before_the_edge_keeps_the_current_step() {
-        let (watch, _) = run(EdgeWatch::new(false, Some(Box::new(|s: Step| s.step == 4))), &REACH);
-        let (result, cut_short) = watch.finish(last(4), &mut Vec::new());
-        assert_eq!((result.0, cut_short), (4, true));
-    }
-
-    #[test]
-    fn off_never_stops() {
-        assert_eq!(run(EdgeWatch::off(), &REACH).1, 9);
+        let (watch, _) = run(stopping_at(4));
+        let (result, cut_short) = watch.finish(at(4), &mut Vec::new());
+        assert_eq!((result.step, cut_short), (4, true));
     }
 }

@@ -58,44 +58,7 @@ __global__ void hll_init_kernel(
     registers[base + byte_pos] = (unsigned char)(r << shift);
 }
 
-// ─── Kernel 2: HLL Union (critical path, 4-bit packed) ───────────────
-/// One block per node in batch. Threads stride over m_bytes packed bytes.
-/// Nibble-wise max: max(lo_a, lo_b) | max(hi_a, hi_b).
-__global__ void hll_union_kernel(
-    const unsigned char* __restrict__ current,
-    unsigned char* __restrict__ next,
-    const unsigned int* __restrict__ batch_node_ids,
-    const unsigned int* __restrict__ batch_offsets,
-    const unsigned int* __restrict__ batch_neighbors,
-    unsigned int m
-) {
-    unsigned int batch_idx = blockIdx.x;
-    unsigned int tid = threadIdx.x;
-    unsigned int stride = blockDim.x;
-    unsigned int m_bytes = m >> 1;
-
-    unsigned int v = batch_node_ids[batch_idx];
-    unsigned int nb_start = batch_offsets[batch_idx];
-    unsigned int nb_end = batch_offsets[batch_idx + 1];
-
-    // Stride over packed bytes
-    for (unsigned int j = tid; j < m_bytes; j += stride) {
-        unsigned char val = current[(size_t)v * m_bytes + j];
-
-        for (unsigned int e = nb_start; e < nb_end; e++) {
-            unsigned int w = batch_neighbors[e];
-            unsigned char nb_byte = current[(size_t)w * m_bytes + j];
-            // Nibble-wise max
-            unsigned char lo = max(val & 0x0F, nb_byte & 0x0F);
-            unsigned char hi = max(val & 0xF0, nb_byte & 0xF0);
-            val = lo | hi;
-        }
-
-        next[(size_t)v * m_bytes + j] = val;
-    }
-}
-
-// ─── Kernel 3: Cardinality estimation (HLL++, 4-bit packed) ──────────
+// ─── Kernel 2: Cardinality estimation (HLL++, 4-bit packed) ──────────
 /// One block per node. Threads stride over m_bytes packed bytes,
 /// extract lo/hi nibbles, accumulate locally, then reduce via warp
 /// shuffle + shared memory.
@@ -212,7 +175,7 @@ __global__ void hll_cardinality_kernel(
     }
 }
 
-// ─── Kernel 4: Fused varint decode + HLL Union (4-bit packed) ────────
+// ─── Kernel 3: Fused varint decode + HLL Union (4-bit packed) ────────
 /// Decodes LEB128 delta-compressed neighbors directly on GPU and performs
 /// nibble-wise HLL register max-union in one pass.
 ///
@@ -300,12 +263,12 @@ __global__ void hll_decode_union_kernel(
     }
 }
 
-// ─── Kernel 5: Accumulate distances and check convergence ────────────
+// ─── Kernel 4: Accumulate distances and check convergence ────────────
 /// One thread per node.
 /// sum_s_log_s accumulates Σ s_t·log2(s_t) over the per-depth shell sizes
 /// s_t = card_t − card_{t−1}; the depth-distribution entropy is then
 /// log2(R) − sum_s_log_s / R with R the number of reached nodes (see
-/// metrics.rs derive_hyperball_metrics). iteration == 0 means "convergence
+/// snapshot_columns in hyperball/run.rs). iteration == 0 means "convergence
 /// check only" (hop 1 was seeded exactly on the host).
 __global__ void hll_accumulate_kernel(
     const double* __restrict__ old_cardinalities,

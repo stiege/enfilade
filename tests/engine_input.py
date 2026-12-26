@@ -28,25 +28,19 @@ def analyse_plan():
     area = ring_set([[[(0, 0), (w, 0), (w, h), (0, h)]]])
     obstacles = ring_set(OBSTACLES)
     xx, yy = np.meshgrid(np.arange(0, w, SPACING), np.arange(0, h, SPACING))
-    x, y = xx.ravel().copy(), yy.ravel().copy()
-    keep = vc.points_in_polygons(x, y, *area, on_edge_value=False, edge_eps=1e-6)
-    keep &= ~vc.points_in_polygons(x, y, *obstacles, on_edge_value=True, edge_eps=1e-6)
-    points = np.column_stack([x[keep], y[keep]])
+    points = np.column_stack([xx.ravel(), yy.ravel()])
+    points = points[vc.points_in_polygons(points, area, on_edge=False, tolerance=1e-6)]
+    points = points[~vc.points_in_polygons(points, obstacles, on_edge=True, tolerance=1e-6)]
 
-    rows, cols = h + 1, w + 1
-    offsets, lines = vc.rasterize_cell_lines(obstacles[0], obstacles[1], 0.0, 0.0, cols, rows, SPACING)
-    graph = vc.build_visibility_graph(
-        points, SPACING, RADIUS, hilbert=False, cell_line_offsets=offsets, cell_line_coords=lines,
-        cell_grid_nrows=rows, cell_grid_ncols=cols, cell_grid_origin_x=0.0, cell_grid_origin_y=0.0)
-    nodes = np.arange(len(points), dtype=np.int32)
-    results = {"points": points, "components": np.asarray(graph.comp_id_array)}
+    graph = vc.build_visibility_graph(points, obstacles, (0.0, 0.0, SPACING, h + 1, w + 1), RADIUS)
+    results = {"points": points, "components": graph.component_ids}
 
-    exact = vc.compute_metrics(graph, nodes, 0, False, depth_checkpoints=[2, 3])
+    exact = {**vc.local_measures(graph, clustering=True), **vc.exact_measures(graph, checkpoints=[2, 3])}
     results.update({f"exact/{k}": v for k, v in exact.items()})
     for stop in (False, True):
         steps = []
-        estimate = vc.compute_hyperball_metrics(
-            graph, 8, 0, False, depth_checkpoints=[2, 3], stop_at_edge=stop,
+        estimate = vc.HyperBall(graph, "cpu", precision=8).run(
+            checkpoints=[2, 3], stop_at_edge=stop,
             on_step=lambda step, reach, edge: steps.append((step, reach, edge or 0)) and False)
         prefix = "stopped" if stop else "estimate"
         results.update({f"{prefix}/{k}": v for k, v in estimate.items()})

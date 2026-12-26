@@ -162,24 +162,18 @@ def depthmapx_grid_origin(minx, miny, maxx, maxy, spacing):
 
 def grid_cells(vc, boundary, obstacles, spacing):
     """Cell centres on multiples of `spacing`, inside the boundary and outside every obstacle."""
-    bc, bo, bp = boundary
-    minx, miny = bc.min(axis=0)
-    maxx, maxy = bc.max(axis=0)
+    minx, miny = boundary[0].min(axis=0)
+    maxx, maxy = boundary[0].max(axis=0)
     xs = np.arange(math.ceil(minx / spacing) * spacing, maxx, spacing)
     ys = np.arange(math.ceil(miny / spacing) * spacing, maxy, spacing)
     xx, yy = np.meshgrid(xs, ys)
-    x = np.ascontiguousarray(xx.ravel(), dtype=np.float64)
-    y = np.ascontiguousarray(yy.ravel(), dtype=np.float64)
+    points = np.column_stack([xx.ravel(), yy.ravel()])
     # depthmapX semantics: a centre on the boundary line is outside, a centre
     # on an obstacle edge is blocked (edge tolerance: a millionth of a cell).
-    eps = spacing * 1e-6
-    inside = vc.points_in_polygons(x, y, bc, bo, bp, on_edge_value=False, edge_eps=eps)
-    x, y = x[inside], y[inside]
-    oc, oo, op = obstacles
-    if len(op):
-        blocked = vc.points_in_polygons(x, y, oc, oo, op, on_edge_value=True, edge_eps=eps)
-        x, y = x[~blocked], y[~blocked]
-    return np.column_stack([x, y]), (minx, miny, maxx, maxy)
+    tolerance = spacing * 1e-6
+    points = points[vc.points_in_polygons(points, boundary, on_edge=False, tolerance=tolerance)]
+    points = points[~vc.points_in_polygons(points, obstacles, on_edge=True, tolerance=tolerance)]
+    return points, (minx, miny, maxx, maxy)
 
 
 def build_grid(vc, sources, spacing, feedback):
@@ -210,7 +204,7 @@ def check_backend(vc, backend, cells, feedback):
     """Fail or warn about an unsuitable method before the slow steps start."""
     if backend == "cuda":
         try:
-            vc.gpu_vram_info()
+            vc.HyperBall.check("cuda")
         except RuntimeError as e:
             raise QgsProcessingException(f"The CUDA method isn't available ({e}). Choose another method.") from e
     if backend == "exact" and cells > EXACT_CELL_LIMIT:
@@ -223,39 +217,21 @@ def check_backend(vc, backend, cells, feedback):
 def visibility_graph(vc, grid, spacing, radius):
     minx, miny, maxx, maxy = grid.bounds
     bl_x, bl_y, cols, rows = depthmapx_grid_origin(minx, miny, maxx, maxy, spacing)
-    ring_coords, ring_offsets, _ = grid.obstacles
-    line_offsets, line_coords = vc.rasterize_cell_lines(ring_coords, ring_offsets, bl_x, bl_y, cols, rows, spacing)
-    return vc.build_visibility_graph(
-        grid.coords, spacing, radius, hilbert=False,
-        cell_line_offsets=line_offsets, cell_line_coords=line_coords,
-        cell_grid_nrows=rows, cell_grid_ncols=cols,
-        cell_grid_origin_x=bl_x, cell_grid_origin_y=bl_y,
-    )
+    return vc.build_visibility_graph(grid.coords, grid.obstacles, (bl_x, bl_y, spacing, rows, cols), radius)
 
 
-def exact_measures(vc, graph, cells, settings):
-    """All measures as {column name: array}, searching from every cell."""
-    core = np.arange(cells, dtype=np.int32)
-    return dict(vc.compute_metrics(
-        graph, core, settings.max_depth, not settings.clustering, depth_checkpoints=list(settings.depths)))
-
-
-def estimated_measures(vc, graph, cells, settings, monitor):
-    """All measures as {column name: array}, with the depth-dependent ones estimated."""
-    local = vc.compute_local_metrics(graph, np.arange(cells, dtype=np.int32), not settings.clustering)
-    gpu = settings.backend != "cpu"
+def depth_measures(vc, graph, settings, monitor):
+    """The measures that depend on how many steps you look, as {column name: array}."""
+    depths = list(settings.depths)
+    if settings.backend == "exact":
+        return vc.exact_measures(graph, settings.max_depth, depths)
     try:
-        spread = vc.compute_hyperball_metrics(
-            graph, settings.precision, settings.max_depth, gpu,
-            depth_checkpoints=list(settings.depths),
-            gpu_backend=settings.backend if gpu else "wgpu",
-            stop_at_edge=settings.stop_at_edge, on_step=monitor,
-        )
+        return vc.HyperBall(graph, settings.backend, settings.precision).run(
+            settings.max_depth, depths, stop_at_edge=settings.stop_at_edge, on_step=monitor)
     except RuntimeError as e:
         raise QgsProcessingException(f"The GPU run failed: {e}. The exact and CPU methods don't need a GPU.") from e
     finally:
         monitor.finished()
-    return {**dict(local), **dict(spread)}
 
 
 def fill_saved_depths(arrays, settings, monitor, feedback):
@@ -290,16 +266,13 @@ def run(vc, grid, settings, output_path, feedback):
 
     feedback.setProgressText("Finding which cells see each other")
     graph = visibility_graph(vc, grid, settings.spacing, radius)
-    feedback.pushInfo(f"  {graph.edge_count // 2:,} sightlines ({time.perf_counter() - started:.1f} s)")
+    feedback.pushInfo(f"  {graph.edge_count:,} sightlines ({time.perf_counter() - started:.1f} s)")
     if feedback.isCanceled():
         return None
     feedback.setProgress(40)
 
     feedback.setProgressText("Computing measures")
-    if settings.backend == "exact":
-        arrays = exact_measures(vc, graph, cells, settings)
-    else:
-        arrays = estimated_measures(vc, graph, cells, settings, monitor)
+    arrays = {**vc.local_measures(graph, settings.clustering), **depth_measures(vc, graph, settings, monitor)}
     if feedback.isCanceled():
         return None
     fill_saved_depths(arrays, settings, monitor, feedback)
@@ -309,11 +282,10 @@ def run(vc, grid, settings, output_path, feedback):
     feedback.setProgress(90)
 
     feedback.setProgressText("Saving results")
-    components = np.asarray(graph.comp_id_array, dtype=np.uint32)
-    vc.write_gpkg(str(output_path), np.ascontiguousarray(grid.coords), arrays, components, crs_epsg=grid.epsg)
+    vc.write_gpkg(output_path, grid.coords, {**arrays, "Component ID": graph.component_ids}, grid.epsg)
     feedback.setProgress(100)
     feedback.pushInfo(f"Done in {time.perf_counter() - started:.1f} s")
     return {
-        "cells": cells, "edges": int(graph.edge_count // 2), "arrays": arrays,
+        "cells": cells, "edges": graph.edge_count, "arrays": arrays,
         "depth": depth, "edge_step": monitor.edge_step,
     }
