@@ -1,5 +1,5 @@
 use super::*;
-use crate::metrics::{column, exact_measures, line_graph};
+use crate::metrics::{column, exact_measures, line_graph, CONTROLLABILITY};
 
 const PRECISION: u8 = 12;
 const NO_LIMIT: Steps<'static> = Steps { limit: 0, checkpoints: &[] };
@@ -59,7 +59,12 @@ fn estimates_are_close_to_exact() {
         for method in methods() {
             let found = estimate(&graph, method, &NO_LIMIT);
             let to_two = estimate(&graph, method, &Steps { limit: 2, checkpoints: &[] });
-            for (name, allowed) in [("Visual Node Count", 0.0), ("Visual Mean Depth", 0.05), ("Visual Entropy", 0.1)] {
+            for (name, allowed) in [
+                ("Visual Node Count", 0.0),
+                ("Visual Mean Depth", 0.05),
+                ("Visual Entropy", 0.1),
+                ("Visual Relativised Entropy", 0.1),
+            ] {
                 assert!(worst_error(&found, &exact, name) <= allowed, "{name} with {method:?}");
             }
             assert!(worst_error(&to_two, &exact_to_two, "Visual Node Count") < 0.06, "{method:?} to 2 steps");
@@ -73,7 +78,8 @@ fn checkpoints_match_separate_runs() {
     let together = estimate(&graph, Method::Cpu, &Steps { limit: 6, checkpoints: &[2, 4, 99] });
     for step in [2, 4] {
         let alone = estimate(&graph, Method::Cpu, &Steps { limit: step, checkpoints: &[] });
-        for (name, values) in alone.iter().filter(|(name, _)| name != "Visual Component Size") {
+        let once = ["Visual Component Size", CONTROLLABILITY]; // these don't depend on the step
+        for (name, values) in alone.iter().filter(|(name, _)| !once.contains(&name.as_str())) {
             assert_eq!(column(&together, &format!("{name} [d={step}]")), values, "{name} at {step}");
         }
     }

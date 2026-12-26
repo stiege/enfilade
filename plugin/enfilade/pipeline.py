@@ -27,7 +27,7 @@ FEW_CELLS = 200  # below this, the spacing is probably wrong for the area
 DEPTH_MEASURES = (
     "Visual Node Count", "Visual Mean Depth",
     "Visual Integration [HH]", "Visual Integration [Tekl]", "Visual Integration [P-value]",
-    "Point First Moment", "Visual Entropy", "Visual Relativised Entropy",
+    "Visual Entropy", "Visual Relativised Entropy",
 )
 
 
@@ -272,7 +272,8 @@ def run(vc, grid, settings, output_path, feedback):
     feedback.setProgress(40)
 
     feedback.setProgressText("Computing measures")
-    arrays = {**vc.local_measures(graph, settings.clustering), **depth_measures(vc, graph, settings, monitor)}
+    arrays = {**vc.local_measures(graph, grid.coords, settings.clustering),
+              **depth_measures(vc, graph, settings, monitor)}
     if feedback.isCanceled():
         return None
     fill_saved_depths(arrays, settings, monitor, feedback)

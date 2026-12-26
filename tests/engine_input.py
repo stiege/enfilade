@@ -35,7 +35,7 @@ def analyse_plan():
     graph = vc.build_visibility_graph(points, obstacles, (0.0, 0.0, SPACING, h + 1, w + 1), RADIUS)
     results = {"points": points, "components": graph.component_ids}
 
-    exact = {**vc.local_measures(graph, clustering=True), **vc.exact_measures(graph, checkpoints=[2, 3])}
+    exact = {**vc.local_measures(graph, points, clustering=True), **vc.exact_measures(graph, checkpoints=[2, 3])}
     results.update({f"exact/{k}": v for k, v in exact.items()})
     for stop in (False, True):
         steps = []

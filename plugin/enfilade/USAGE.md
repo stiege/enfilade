@@ -149,17 +149,19 @@ A point layer, one point per grid cell, with depthmapX's column names:
 | Column | Meaning |
 |---|---|
 | Connectivity | Cells directly visible from this cell (exact) |
-| Visual Control, Visual Controllability | How much this cell dominates its neighbours' views (exact) |
+| Visual Control | How much of its neighbours' views this cell takes up (exact) |
+| Visual Controllability | What this cell sees, as a share of what it and its neighbours see |
 | Visual Clustering Coefficient | How convex the visible area is; 0 unless clustering was switched on |
 | Visual Node Count | Cells reachable within the depth limit |
 | Visual Mean Depth | Average number of visual steps to reach them |
 | Visual Integration [HH], [Tekl], [P-value] | Integration (the usual "how central" measure); [HH] is the one most papers map |
-| Visual Entropy, Visual Relativised Entropy | How evenly the reachable cells spread across depths |
-| Point First/Second Moment | Sums used for the measures above |
+| Visual Entropy | How evenly the reachable cells spread across depths |
+| Visual Relativised Entropy | How far that spread is from the one expected for the mean depth |
+| Point First/Second Moment | Distances in metres to the cells it sees, added up, and the same squared (exact) |
 | Visual Component Size, Component ID | Cells in this cell's connected open area, and its id |
 
-Each saved step adds the eight measures that depend on depth, from Visual Node
-Count to Point First Moment, with the step in the name: `Visual Integration [HH]
+Each saved step adds the seven measures that depend on depth, from Visual Node
+Count to Visual Relativised Entropy, with the step in the name: `Visual Integration [HH]
 [d=3]`. An estimate with a high limit or none also saves the step at which extra
 steps stopped adding much. In QGIS every saved step has its own layer style:
 right-click the layer and choose *Styles*.

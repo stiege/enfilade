@@ -4,7 +4,7 @@
 //!
 //!   inside = points_in_polygons(points, rings, on_edge, tolerance)
 //!   graph = build_visibility_graph(points, obstacles, grid, radius)
-//!   columns = local_measures(graph)
+//!   columns = local_measures(graph, points)
 //!   columns |= exact_measures(graph, max_depth=3)
 //!       or HyperBall(graph, "wgpu").run(max_depth=3)
 //!   write_gpkg(path, points, columns, epsg)
@@ -96,17 +96,26 @@ fn build_visibility_graph(
     py.allow_threads(|| visibility::build_graph(points, &obstacles, grid, radius)).map_err(failed)
 }
 
-/// Measures of each point's own view. The clustering coefficient is slow, and is 0 unless
-/// asked for.
+/// Measures of each point's own view. `points` are the ones the graph was made from. The
+/// clustering coefficient is slow, and is 0 unless asked for.
 #[pyfunction]
-#[pyo3(signature = (graph, clustering=false))]
+#[pyo3(signature = (graph, points, clustering=false))]
 fn local_measures<'py>(
     py: Python<'py>,
     graph: PyRef<'py, VisibilityGraph>,
+    points: PyReadonlyArray2<'py, f64>,
     clustering: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let graph: &VisibilityGraph = &graph;
-    to_dict(py, py.allow_threads(|| metrics::local_measures(graph, clustering)))
+    let points = to_points(&points);
+    if points.len() != graph.n_nodes() {
+        return Err(invalid(format!("{} points for a graph of {}", points.len(), graph.n_nodes())));
+    }
+    to_dict(py, py.allow_threads(|| metrics::local_measures(graph, &points, clustering)))
+}
+
+fn to_points(points: &PyReadonlyArray2<'_, f64>) -> Vec<Point> {
+    points.as_array().rows().into_iter().map(|p| Point::new(p[0], p[1])).collect()
 }
 
 /// Measures that depend on how many steps you look, by searching from every point up to
@@ -209,7 +218,7 @@ fn write_gpkg(
     columns: &Bound<'_, PyDict>,
     epsg: i32,
 ) -> PyResult<()> {
-    let points: Vec<Point> = points.as_array().rows().into_iter().map(|p| Point::new(p[0], p[1])).collect();
+    let points = to_points(&points);
     let columns = to_gpkg_columns(columns, points.len())?;
     if path.exists() {
         std::fs::remove_file(&path)?;

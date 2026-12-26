@@ -28,6 +28,8 @@ pub struct Snapshot {
     /// Nodes each node has reached, itself included.
     pub reached: Vec<f64>,
     pub sums: Sums,
+    /// log2((d + 1)!) for each node reached at depth d, added up. Gives the relativised entropy.
+    pub log_factorials: Vec<f64>,
 }
 
 /// What a run reports after each step.
@@ -66,19 +68,19 @@ impl<'a> EdgeWatch<'a> {
         }
     }
 
-    /// Look at how far nodes have reached after a step. `sums` fetches the sums, and is only
-    /// called if they're needed. Returns true if the run should stop.
+    /// Look at how far nodes have reached after a step. `snapshot` takes a copy of the run's state,
+    /// and is only called if it's needed. Returns true if the run should stop.
     pub fn after_step(
         &mut self,
         step: usize,
         reached: &[f64],
         components: &Components,
-        sums: impl FnOnce() -> Result<Sums, String>,
+        snapshot: impl FnOnce() -> Result<Snapshot, String>,
     ) -> Result<bool, String> {
         let Some(largest) = components.largest() else { return Ok(false) };
         let median = median_in(largest, reached, components);
         if self.still_growing(step, median) {
-            self.before_edge = Some(Snapshot { step, reached: reached.to_vec(), sums: sums()? });
+            self.before_edge = Some(snapshot()?);
         }
         let progress = Progress {
             step,
@@ -152,7 +154,7 @@ mod tests {
     fn run_through<'a>(reach: &[f64], mut watch: EdgeWatch<'a>) -> (EdgeWatch<'a>, usize) {
         let components = Components { of_node: vec![0; NODES], sizes: vec![NODES] };
         for (&reach, step) in reach.iter().zip(1..) {
-            if watch.after_step(step, &[reach; NODES], &components, || Ok(Sums::default())).unwrap() {
+            if watch.after_step(step, &[reach; NODES], &components, || Ok(at(step))).unwrap() {
                 return (watch, step);
             }
         }

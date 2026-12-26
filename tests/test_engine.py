@@ -23,8 +23,8 @@ def build(walls):
     return coords, vc.build_visibility_graph(coords, obstacles, (0.0, 0.0, 1.0, N, N), 100.0)
 
 
-def exact(graph):
-    return {**vc.local_measures(graph), **vc.exact_measures(graph)}
+def exact(coords, graph):
+    return {**vc.local_measures(graph, coords), **vc.exact_measures(graph)}
 
 
 FULL_WALL = [(WALL_X - 0.1, -1.0, WALL_X + 0.1, N + 1.0)]
@@ -35,8 +35,7 @@ WALL_WITH_DOOR = [
 
 
 def test_open_floor_sees_everything():
-    _, graph = build([])
-    m = exact(graph)
+    m = exact(*build([]))
     np.testing.assert_array_equal(m["Connectivity"], N * N - 1)
     np.testing.assert_allclose(m["Visual Mean Depth"], 1.0)
 
@@ -44,25 +43,25 @@ def test_open_floor_sees_everything():
 def test_solid_wall_splits_the_floor():
     coords, graph = build(FULL_WALL)
     left = coords[:, 0] < WALL_X
-    m = exact(graph)
+    m = exact(coords, graph)
     np.testing.assert_array_equal(m["Connectivity"][left], left.sum() - 1)
     np.testing.assert_array_equal(m["Connectivity"][~left], (~left).sum() - 1)
     assert len(np.unique(graph.component_ids)) == 2
 
 
 def test_door_joins_the_rooms():
-    _, graph = build(WALL_WITH_DOOR)
-    m = exact(graph)
+    coords, graph = build(WALL_WITH_DOOR)
+    m = exact(coords, graph)
     assert len(np.unique(graph.component_ids)) == 1
     np.testing.assert_array_equal(m["Visual Node Count"], N * N)
     assert m["Visual Mean Depth"].max() > 1.0
 
 
 def test_hyperball_cpu_agrees_with_exact():
-    _, graph = build(WALL_WITH_DOOR)
-    m = exact(graph)
+    coords, graph = build(WALL_WITH_DOOR)
+    m = exact(coords, graph)
     hb = vc.HyperBall(graph, "cpu", precision=12).run()
-    for name in ("Visual Node Count", "Visual Mean Depth"):
+    for name in ("Visual Node Count", "Visual Mean Depth", "Visual Controllability"):
         np.testing.assert_allclose(hb[name], m[name], rtol=0.05)
 
 

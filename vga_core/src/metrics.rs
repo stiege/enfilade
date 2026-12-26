@@ -4,9 +4,11 @@
 //! away the rest of the graph is: here from a full search from every node, or in
 //! `hyperball` from estimates. Undefined integration values are -1.
 
+use crate::geometry::Point;
 use crate::graph::VisibilityGraph;
 use rayon::prelude::*;
 use std::collections::VecDeque;
+use std::f64::consts::LOG2_E;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
@@ -16,19 +18,21 @@ pub type Columns = Vec<(String, Vec<f64>)>;
 const LOCAL_MEASURES: [&str; 5] = [
     "Connectivity",
     "Visual Control",
-    "Visual Controllability",
     "Visual Clustering Coefficient",
+    "Point First Moment",
     "Point Second Moment",
 ];
 
+/// Needs the neighbours' neighbours, which is a search of two steps.
+pub const CONTROLLABILITY: &str = "Visual Controllability";
+
 /// Measures that depend on how many steps you look.
-const DEPTH_MEASURES: [&str; 8] = [
+const DEPTH_MEASURES: [&str; 7] = [
     "Visual Node Count",
     "Visual Mean Depth",
     "Visual Integration [HH]",
     "Visual Integration [Tekl]",
     "Visual Integration [P-value]",
-    "Point First Moment",
     "Visual Entropy",
     "Visual Relativised Entropy",
 ];
@@ -43,9 +47,10 @@ const PROGRESS_EVERY: usize = 10_000;
 /// Values for DEPTH_MEASURES, in order.
 type DepthValues = [f64; DEPTH_MEASURES.len()];
 
-const NOTHING_REACHED: DepthValues = [1.0, 0.0, -1.0, -1.0, -1.0, 0.0, 0.0, 0.0];
+const NOTHING_REACHED: DepthValues = [1.0, 0.0, -1.0, -1.0, -1.0, 0.0, 0.0];
 
 /// What a node reaches within some number of steps.
+#[derive(Default)]
 pub struct Reach {
     /// Nodes reached, itself included.
     pub nodes: usize,
@@ -53,10 +58,12 @@ pub struct Reach {
     pub total_depth: f64,
     /// Entropy in bits of how they spread across depths.
     pub entropy: f64,
+    /// log2((d + 1)!) for a node reached at depth d, on average.
+    pub log_factorial: f64,
 }
 
 impl Reach {
-    fn values(&self, degree: usize) -> DepthValues {
+    fn values(&self) -> DepthValues {
         if self.nodes <= 1 {
             return NOTHING_REACHED;
         }
@@ -68,11 +75,22 @@ impl Reach {
             integration_hh(mean_depth, nodes),
             integration_tekl(self.total_depth, nodes),
             integration_p(mean_depth, nodes),
-            mean_depth * degree as f64,
             self.entropy,
-            self.entropy / nodes.log2(),
+            self.relativised_entropy(mean_depth),
         ]
     }
+
+    /// How far the spread across depths is from the one expected for this mean depth m: the sum
+    /// over depths d of p log2(p / q), where q = m^d e^-m / (d + 1)!. That's a Poisson
+    /// distribution but for the d + 1, which is depthmapX's.
+    fn relativised_entropy(&self, mean_depth: f64) -> f64 {
+        self.log_factorial - self.entropy + mean_depth * (LOG2_E - mean_depth.log2())
+    }
+}
+
+/// log2((depth + 1)!), for `Reach::log_factorial`.
+pub fn log_factorial(depth: usize) -> f64 {
+    (2..=depth + 1).map(|i| (i as f64).log2()).sum()
 }
 
 /// Relative asymmetry: 0 if everything is one step away, 1 if it's all in a line.
@@ -80,14 +98,23 @@ fn relative_asymmetry(mean_depth: f64, nodes: f64) -> f64 {
     2.0 * (mean_depth - 1.0) / (nodes - 2.0)
 }
 
-/// Hillier and Hanson: relative asymmetry against that of a diamond-shaped graph as big.
+/// Relative asymmetry against that of a diamond-shaped graph as big (Hillier and Hanson).
 fn integration_hh(mean_depth: f64, nodes: f64) -> f64 {
+    relativise(nodes * (((nodes + 2.0) / 3.0).log2() - 1.0) + 1.0, mean_depth, nodes)
+}
+
+/// Relative asymmetry against that of a pyramid-shaped graph as big.
+fn integration_p(mean_depth: f64, nodes: f64) -> f64 {
+    relativise(nodes - nodes.log2() - 1.0, mean_depth, nodes)
+}
+
+/// `reference` is the reference graph's own asymmetry, before scaling for its size.
+fn relativise(reference: f64, mean_depth: f64, nodes: f64) -> f64 {
     let asymmetry = relative_asymmetry(mean_depth, nodes);
     if nodes <= 2.0 || asymmetry <= 0.0 {
         return -1.0;
     }
-    let diamond = 2.0 * (nodes * (((nodes + 2.0) / 3.0).log2() - 1.0) + 1.0) / ((nodes - 1.0) * (nodes - 2.0));
-    diamond / asymmetry
+    2.0 * reference / ((nodes - 1.0) * (nodes - 2.0)) / asymmetry
 }
 
 /// Teklenburg, as depthmapX computes it (`teklinteg` in genlib/pafmath.h).
@@ -99,22 +126,14 @@ fn integration_tekl(total_depth: f64, nodes: f64) -> f64 {
     (0.5 * (nodes - 2.0)).ln() / excess.ln()
 }
 
-fn integration_p(mean_depth: f64, nodes: f64) -> f64 {
-    if nodes <= 2.0 || mean_depth <= 0.0 {
-        return -1.0;
-    }
-    (1.0 - relative_asymmetry(mean_depth, nodes)).max(0.0)
-}
-
 /// Turn one row of values per node into named columns.
 fn to_columns<const N: usize>(names: [&str; N], rows: &[[f64; N]]) -> Columns {
     names.iter().enumerate().map(|(i, name)| (name.to_string(), rows.iter().map(|row| row[i]).collect())).collect()
 }
 
 /// The depth-dependent measures as columns. If given, `step` goes in their names: "... [d=3]".
-pub fn depth_columns(graph: &VisibilityGraph, step: Option<usize>, reach: impl Fn(usize) -> Reach + Sync) -> Columns {
-    let rows: Vec<DepthValues> =
-        (0..graph.n_nodes()).into_par_iter().map(|node| reach(node).values(graph.degree(node))).collect();
+pub fn depth_columns(n_nodes: usize, step: Option<usize>, reach: impl Fn(usize) -> Reach + Sync) -> Columns {
+    let rows: Vec<DepthValues> = (0..n_nodes).into_par_iter().map(|node| reach(node).values()).collect();
     named_for(step, to_columns(DEPTH_MEASURES, &rows))
 }
 
@@ -127,19 +146,40 @@ fn named_for(step: Option<usize>, mut columns: Columns) -> Columns {
     columns
 }
 
-/// Measures of each node's own neighbourhood. The clustering coefficient takes time
-/// proportional to the square of the number of neighbours, and is 0 unless asked for.
-pub fn local_measures(graph: &VisibilityGraph, clustering: bool) -> Columns {
+/// Measures of each node's own neighbourhood. `points` are the nodes' positions, for the moments:
+/// the distances to its neighbours, and their squares, added up. The clustering coefficient takes
+/// time proportional to the square of the number of neighbours, and is 0 unless asked for.
+pub fn local_measures(graph: &VisibilityGraph, points: &[Point], clustering: bool) -> Columns {
     let rows: Vec<_> = (0..graph.n_nodes())
         .into_par_iter()
         .map(|node| {
-            let degree = graph.degree(node) as f64;
-            let control = graph.neighbors(node).map(|n| share(graph.degree(n))).sum();
+            let (mut control, mut first_moment, mut second_moment) = (0.0, 0.0, 0.0);
+            for neighbor in graph.neighbors(node) {
+                let (dx, dy) = (points[neighbor].x - points[node].x, points[neighbor].y - points[node].y);
+                control += share(graph.degree(neighbor));
+                first_moment += dx.hypot(dy);
+                second_moment += dx * dx + dy * dy;
+            }
             let coefficient = if clustering { clustering_coefficient(graph, node) } else { 0.0 };
-            [degree, control, share(graph.degree(node)), coefficient, degree]
+            [graph.degree(node) as f64, control, coefficient, first_moment, second_moment]
         })
         .collect();
     to_columns(LOCAL_MEASURES, &rows)
+}
+
+/// What a node sees, as a share of everything its neighbours see. `seen` gives the latter.
+pub fn controllability(graph: &VisibilityGraph, seen: impl Fn(usize) -> f64 + Sync) -> (String, Vec<f64>) {
+    let value = |node| if graph.degree(node) > 0 { (graph.degree(node) as f64 / seen(node)).min(1.0) } else { 0.0 };
+    (CONTROLLABILITY.into(), (0..graph.n_nodes()).into_par_iter().map(value).collect())
+}
+
+/// How many nodes a node's neighbours see between them.
+fn seen_by_neighbors(graph: &VisibilityGraph, node: usize) -> usize {
+    let mut seen = vec![false; graph.n_nodes()];
+    for neighbor in graph.neighbors(node) {
+        graph.neighbors(neighbor).for_each(|n| seen[n] = true);
+    }
+    seen.into_iter().filter(|&s| s).count()
 }
 
 /// The share of a node's view that each of its neighbours has.
@@ -167,9 +207,11 @@ fn clustering_coefficient(graph: &VisibilityGraph, node: usize) -> f64 {
 /// from the same searches.
 pub fn exact_measures(graph: &VisibilityGraph, max_depth: usize, checkpoints: &[usize]) -> Columns {
     let shells = all_shells(graph, max_depth);
-    let mut columns = depth_columns(graph, None, |node| reach_within(&shells[node], usize::MAX));
+    let n = graph.n_nodes();
+    let mut columns = depth_columns(n, None, |node| reach_within(&shells[node], usize::MAX));
+    columns.push(controllability(graph, |node| seen_by_neighbors(graph, node) as f64));
     for &step in checkpoints {
-        columns.extend(depth_columns(graph, Some(step), |node| reach_within(&shells[node], step)));
+        columns.extend(depth_columns(n, Some(step), |node| reach_within(&shells[node], step)));
     }
     columns
 }
@@ -222,14 +264,15 @@ fn shells_from(graph: &VisibilityGraph, source: usize, max_depth: usize) -> Vec<
 
 fn reach_within(shells: &[u64], steps: usize) -> Reach {
     let shells = &shells[..shells.len().min(steps)];
-    let others: u64 = shells.iter().sum();
-    let total_depth: u64 = shells.iter().zip(1..).map(|(count, depth)| count * depth).sum();
-    let mut entropy = 0.0;
-    for &count in shells {
-        let p = count as f64 / others as f64;
-        entropy -= p * p.log2();
+    let others = shells.iter().sum::<u64>() as f64;
+    let mut reach = Reach { nodes: others as usize + 1, ..Reach::default() };
+    for (&count, depth) in shells.iter().zip(1..) {
+        let p = count as f64 / others;
+        reach.total_depth += count as f64 * depth as f64;
+        reach.entropy -= p * p.log2();
+        reach.log_factorial += p * log_factorial(depth);
     }
-    Reach { nodes: others as usize + 1, total_depth: total_depth as f64, entropy }
+    reach
 }
 
 /// Look up a column by name.
@@ -256,11 +299,16 @@ mod tests {
 
     #[test]
     fn local_measures_of_a_triangle() {
-        let local = local_measures(&triangle(), true);
-        for (name, value) in LOCAL_MEASURES.iter().zip([2.0, 1.0, 0.5, 1.0, 2.0]) {
-            assert_eq!(column(&local, name), [value; 3], "{name}");
-        }
-        assert_eq!(column(&local_measures(&triangle(), false), "Visual Clustering Coefficient"), [0.0; 3]);
+        // With sides of 3, 4 and 5
+        let points = [Point::new(0.0, 0.0), Point::new(3.0, 0.0), Point::new(0.0, 4.0)];
+        let local = local_measures(&triangle(), &points, true);
+        assert_eq!(column(&local, "Connectivity"), [2.0; 3]);
+        assert_eq!(column(&local, "Visual Control"), [1.0; 3]);
+        assert_eq!(column(&local, "Visual Clustering Coefficient"), [1.0; 3]);
+        assert_eq!(column(&local, "Point First Moment"), [7.0, 8.0, 9.0]);
+        assert_eq!(column(&local, "Point Second Moment"), [25.0, 34.0, 41.0]);
+        let quick = local_measures(&triangle(), &points, false);
+        assert_eq!(column(&quick, "Visual Clustering Coefficient"), [0.0; 3]);
     }
 
     #[test]
@@ -268,22 +316,30 @@ mod tests {
         let exact = exact_measures(&triangle(), 0, &[]);
         assert_eq!(column(&exact, "Visual Mean Depth"), [1.0; 3]);
         assert_eq!(column(&exact, "Visual Integration [HH]"), [-1.0; 3]);
-        assert_eq!(column(&exact, "Visual Integration [P-value]"), [1.0; 3]);
+        assert_eq!(column(&exact, "Visual Integration [P-value]"), [-1.0; 3]);
+        assert_eq!(column(&exact, CONTROLLABILITY), [2.0 / 3.0; 3]);
     }
 
     #[test]
     fn a_line_of_four_by_hand() {
         let exact = exact_measures(&line_graph(4), 0, &[]);
+        let close = |name, expected: f64| {
+            let found = column(&exact, name)[0];
+            assert!((found - expected).abs() < 1e-12, "{name}: {found} for {expected}");
+        };
         assert_eq!(column(&exact, "Visual Node Count"), [4.0; 4]);
         assert_eq!(column(&exact, "Visual Mean Depth")[..2], [2.0, 4.0 / 3.0]);
-        assert_eq!(column(&exact, "Point First Moment")[..2], [2.0, 8.0 / 3.0]);
-        // From the end, one node at each of three depths
-        assert!((column(&exact, "Visual Entropy")[0] - 3f64.log2()).abs() < 1e-12);
-        // In a line from the end, asymmetry is 1; the diamond value for 4 nodes is (4(log2(2) - 1) + 1) / 3
-        assert!((column(&exact, "Visual Integration [HH]")[0] - 1.0 / 3.0).abs() < 1e-12);
-        assert_eq!(column(&exact, "Visual Integration [P-value]")[0], 0.0);
-        // ln((4 - 2) / 2) = 0
-        assert_eq!(column(&exact, "Visual Integration [Tekl]")[0], 0.0);
+        // From the end, one node at each of three depths, and asymmetry is 1
+        close("Visual Entropy", 3f64.log2());
+        close("Visual Integration [HH]", 1.0 / 3.0); // 2 (4 (log2(2) - 1) + 1) / (3 x 2)
+        close("Visual Integration [P-value]", 1.0 / 3.0); // 2 (4 - log2(4) - 1) / (3 x 2)
+        close("Visual Integration [Tekl]", 0.0); // ln((4 - 2) / 2) = 0
+        // p = 1/3 at depths 1 to 3, q = 2^d e^-2 / (d + 1)!
+        let q = |d: i32, factorial: f64| 2f64.powi(d) * (-2f64).exp() / factorial;
+        let expected = [q(1, 2.0), q(2, 6.0), q(3, 24.0)].iter().map(|q| (1.0 / 3.0 / q).log2() / 3.0).sum();
+        close("Visual Relativised Entropy", expected);
+        // Its one neighbour sees it and the next node along
+        close(CONTROLLABILITY, 0.5);
     }
 
     #[test]

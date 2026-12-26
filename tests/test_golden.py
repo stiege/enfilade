@@ -1,7 +1,7 @@
 """Pins the engine's numbers on a small plan, through its public interface.
 
-The reference in golden.npz was recorded from the engine before its September to
-December 2026 internals were restructured. Re-record it (python tests/test_golden.py)
+The reference in golden.npz catches unintended changes. It says nothing about whether
+the numbers are right: test_depthmapx.py does. Re-record it (python tests/test_golden.py)
 only for a change that is meant to alter results.
 """
 from pathlib import Path
