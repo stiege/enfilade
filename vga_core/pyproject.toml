@@ -1,0 +1,15 @@
+[build-system]
+requires = ["maturin>=1.0,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "vga_core"
+version = "0.3.0"
+description = "Enfilade's engine: Visibility Graph Analysis in Rust (PyO3)"
+license = { text = "GPL-3.0-or-later" }
+requires-python = ">=3.9"
+
+# wgpu needs no toolchain. CUDA (the `gpu` feature) needs nvcc, and the module
+# then fails to import without an NVIDIA driver, so it's opt-in: `just build-cuda`.
+[tool.maturin]
+features = ["pyo3/extension-module", "wgpu"]

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- An enfilade: aligned doorways receding to a bright room, in the Viridis colours of the maps -->
+  <rect width="128" height="128" rx="20" fill="#440154"/>
+  <path d="M24 128V18h80v110z" fill="#3b528b"/>
+  <path d="M38 118V34h52v84z" fill="#21918c"/>
+  <path d="M48 108V46h32v62z" fill="#5ec962"/>
+  <path d="M56 100V56h16v44z" fill="#fde725"/>
+</svg>

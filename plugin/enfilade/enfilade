@@ -1,0 +1,57 @@
+#!/bin/sh
+# Run the Enfilade plugin from the command line with QGIS's own Python.
+#
+#   sh enfilade estimate --boundary area.gpkg --obstacles buildings.gpkg
+#   sh enfilade run --boundary area.gpkg --obstacles buildings.gpkg --out vga.gpkg
+#   sh enfilade usage
+#   sh enfilade python script.py   # run any PyQGIS script with the same Python
+#
+# macOS: uses /Applications/QGIS.app (override with QGIS_APP=/path/to/QGIS.app).
+# Linux: uses python3 with python3-qgis (override with QGIS_PYTHON).
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+plugins=$(dirname "$here")
+
+case "$(uname -s)" in
+Darwin)
+	app=${QGIS_APP:-/Applications/QGIS.app}
+	py=
+	for candidate in "$app"/Contents/MacOS/python3.[0-9]*; do
+		case "$candidate" in *-config) continue ;; esac
+		[ -x "$candidate" ] && py=$candidate && break
+	done
+	if [ -z "$py" ]; then
+		echo "QGIS's Python not found in $app/Contents/MacOS (set QGIS_APP)" >&2
+		exit 1
+	fi
+	# QGIS.app's python3.x runs with the hardened runtime and, unlike the QGIS
+	# app itself, without the library-validation exemption, so it refuses this
+	# plugin's engine (signed by a different team). Run an ad-hoc re-signed copy
+	# instead (codesign ships with macOS); remade whenever QGIS is updated.
+	cache="$HOME/Library/Caches/enfilade"
+	copy="$cache/$(basename "$py")"
+	if [ ! -x "$copy" ] || [ "$py" -nt "$copy" ]; then
+		mkdir -p "$cache"
+		cp "$py" "$copy"
+		/usr/bin/codesign --force --sign - "$copy" 2>/dev/null
+	fi
+	py=$copy
+	frameworks="$app/Contents/Frameworks"
+	# The copy finds libpython via QGIS's Frameworks, and its standard library via PYTHONHOME
+	export DYLD_LIBRARY_PATH="$frameworks${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
+	export PYTHONHOME="$frameworks"
+	export QGIS_APP="$app"
+	;;
+*)
+	py=${QGIS_PYTHON:-python3}
+	;;
+esac
+
+export PYTHONPATH="$plugins${PYTHONPATH:+:$PYTHONPATH}"
+if [ "${1:-}" = python ]; then
+	# `sh enfilade python script.py ...`: any PyQGIS script with this interpreter
+	shift
+	exec "$py" "$@"
+fi
+exec "$py" -m enfilade.cli "$@"

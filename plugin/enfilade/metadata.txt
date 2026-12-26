@@ -1,0 +1,18 @@
+[general]
+name=Enfilade
+qgisMinimumVersion=3.28
+qgisMaximumVersion=4.99
+description=Visibility graph analysis, from floor plans to whole cities
+about=Measures how visible and how central every place in a building or city is, following depthmapX: connectivity, mean depth, integration, control and entropy. Exact for buildings; estimated on the GPU for cities of millions of cells. Runs from the Processing Toolbox.
+version=0.3.0
+author=Alex Hodge
+email=6016056+stiege@users.noreply.github.com
+tracker=https://github.com/stiege/enfilade/issues
+repository=https://github.com/stiege/enfilade
+homepage=https://github.com/stiege/enfilade
+tags=visibility,space syntax,vga,depthmapx,gpu,processing
+category=Analysis
+icon=icon.png
+experimental=True
+deprecated=False
+hasProcessingProvider=yes

@@ -1,0 +1,46 @@
+[package]
+name = "vga_core"
+version = "0.3.0"
+edition = "2021"
+description = "Enfilade's engine: Visibility Graph Analysis in Rust, on CPU and GPU"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/stiege/enfilade"
+publish = false
+
+[lib]
+name = "vga_core"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+gpu = ["dep:cudarc"]
+wgpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
+
+[dependencies]
+# extension-module comes from maturin (pyproject features); enabling it here
+# leaves Python symbols unresolved in test binaries, which macOS won't link.
+pyo3 = { version = "0.22", features = ["abi3-py39"] }  # one build for Python 3.9 and later
+rayon = "1.10"
+numpy = "0.22"
+ndarray = "0.16"
+memmap2 = "0.9"
+tempfile = "3"
+wgpu = { version = "23", optional = true }
+pollster = { version = "0.4", optional = true }
+bytemuck = { version = "1", optional = true, features = ["derive"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+# CUDA doesn't exist on macOS: the `gpu` feature is inert there (build.rs only
+# sets cfg(cuda) off macOS), so the same pyproject features build everywhere.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+cudarc = { version = "0.16", optional = true, features = ["cuda-12010"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+criterion = { version = "0.5", features = ["html_reports"] }
+
+[[bench]]
+name = "hyperball_bench"
+harness = false

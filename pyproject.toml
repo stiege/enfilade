@@ -1,0 +1,23 @@
+[project]
+name = "enfilade"
+version = "0.3.0"
+description = "Visibility Graph Analysis for QGIS, from floor plans to whole cities"
+readme = "README.md"
+license = { text = "GPL-3.0-or-later" }
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=1.26",
+    "vga-core",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+vga-core = { path = "vga_core" }
+
+[dependency-groups]
+dev = [
+    "geopandas>=1.1.2",
+    "pytest>=9.0.2",
+]
