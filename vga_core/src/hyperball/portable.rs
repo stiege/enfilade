@@ -13,6 +13,7 @@ use crate::edge::Sums;
 use crate::graph::VisibilityGraph;
 use crate::hll::{self, Estimator};
 use std::ops::Range;
+use std::sync::{Mutex, PoisonError};
 use wgpu::util::DeviceExt;
 use wgpu::{BindGroup, BindGroupLayout, Buffer, BufferUsages, ComputePipeline};
 
@@ -49,6 +50,10 @@ struct Gpu {
 
 impl Gpu {
     fn open() -> Result<Self, String> {
+        // Some Vulkan drivers crash if two threads look for GPUs at once, and QGIS can run two
+        // analyses at the same time
+        static OPENING: Mutex<()> = Mutex::new(());
+        let _turn = OPENING.lock().unwrap_or_else(PoisonError::into_inner);
         // PRIMARY is Vulkan, Metal and DX12. OpenGL is slow to look for and lacks the limits needed.
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::PRIMARY,
