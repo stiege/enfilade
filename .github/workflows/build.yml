@@ -1,0 +1,142 @@
+# Compiles and tests the engine on each system, packs one plugin zip that works on all of
+# them, and tests that zip inside QGIS.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engine:
+    name: Engine (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # The platform is the plugin's folder name: platform_name() in plugin/enfilade/__init__.py.
+        # QGIS for Mac has been built for Intel as well as Apple Silicon.
+        include:
+          - { platform: linux-x86_64, runner: ubuntu-latest, target: x86_64 }
+          - { platform: darwin-arm64, runner: macos-latest, target: aarch64 }
+          - { platform: darwin-x86_64, runner: macos-15-intel, target: x86_64 }
+          - { platform: windows-amd64, runner: windows-latest, target: x64 }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Rust tests  # those that need a GPU skip themselves where there is none
+        run: cargo test --release --manifest-path vga_core/Cargo.toml --features wgpu -- --nocapture
+      - name: Build
+        uses: PyO3/maturin-action@v1
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        with:
+          target: ${{ matrix.target }}
+          manylinux: "2_28"  # glibc 2.28, for Linux systems from 2018 on
+          working-directory: vga_core
+          args: --release --out ../wheels
+      - name: Python tests
+        run: |
+          pip install pytest geopandas wheels/*.whl
+          python -m pytest tests
+      - name: Take the module out of the wheel
+        run: |
+          python -m zipfile -e wheels/*.whl wheel
+          mkdir engine && cp wheel/vga_core/vga_core*.{so,pyd} engine/ 2>/dev/null || true
+          test "$(ls engine | wc -l)" -eq 1 && ls -l engine
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-${{ matrix.platform }}
+          path: engine/
+          if-no-files-found: error
+
+  plugin:
+    name: Plugin zip
+    needs: engine
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: engine-*
+          path: engines
+      - name: Package
+        run: |
+          args=()
+          for dir in engines/engine-*; do args+=(--engine "${dir#engines/engine-}=$(echo "$dir"/*)"); done
+          python3 scripts/package_plugin.py "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: enfilade-plugin
+          path: dist/*.zip
+          if-no-files-found: error
+
+  qgis-linux:
+    name: QGIS ${{ matrix.qgis }} (Linux)
+    needs: plugin
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        qgis: [3.44.17-noble, 4.4.1]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: enfilade-plugin, path: dist }
+      - run: python3 -m zipfile -e dist/*.zip demo/plugins
+      - run: >
+          docker run --rm --network none -v "$PWD:/w:ro" -w /w
+          -e QT_QPA_PLATFORM=offscreen -e PYTHONDONTWRITEBYTECODE=1 -e ENFILADE_NO_GPU=1
+          qgis/qgis:${{ matrix.qgis }} python3 tests/plugin_checks.py
+
+  qgis-mac:
+    name: QGIS (Mac)
+    needs: plugin
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      ENFILADE_NO_GPU: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: enfilade-plugin, path: dist }
+      - run: python3 -m zipfile -e dist/*.zip demo/plugins
+      - run: brew install --cask qgis
+      - run: |
+          app=$(ls -d /Applications/QGIS*.app | head -1)
+          file "$app"/Contents/MacOS/* | head
+          QGIS_APP="$app" sh demo/plugins/enfilade/enfilade python tests/plugin_checks.py
+
+  qgis-windows:
+    name: QGIS (Windows)
+    needs: plugin
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      ENFILADE_NO_GPU: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: enfilade-plugin, path: dist }
+      - run: python -m zipfile -e (Get-Item dist/*.zip).FullName demo/plugins
+      - run: choco install qgis-ltr --yes --no-progress
+      - run: |
+          $python = Get-Item "C:\Program Files\QGIS*\bin\python-qgis-ltr.bat" | Select-Object -First 1
+          & $python.FullName tests/plugin_checks.py
+          exit $LASTEXITCODE

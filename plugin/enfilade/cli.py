@@ -26,6 +26,10 @@ def _qgis_paths():
         # app). On macOS QGIS's prefix is the .app itself.
         app = Path(os.environ.get("QGIS_APP", "/Applications/QGIS.app"))
         return app, app / "Contents/Resources/qgis/python/plugins"
+    if sys.platform == "win32":
+        # Set by python-qgis.bat, which is QGIS's Python on Windows
+        prefix = Path(os.environ["QGIS_PREFIX_PATH"])
+        return prefix, prefix / "python/plugins"
     prefix = Path(os.environ.get("QGIS_PREFIX_PATH", "/usr"))
     return prefix, prefix / "share/qgis/python/plugins"
 
