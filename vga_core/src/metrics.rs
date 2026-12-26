@@ -62,7 +62,32 @@ pub struct Reach {
     pub log_factorial: f64,
 }
 
+/// How some nodes spread across depths.
+pub struct Spread {
+    pub mean_depth: f64,
+    /// In bits.
+    pub entropy: f64,
+    /// log2((d + 1)!) for a node at depth d, on average.
+    pub log_factorial: f64,
+}
+
 impl Reach {
+    /// From `first` nodes one step away and `beyond` further off, the latter spread as given.
+    pub fn from_parts(first: usize, beyond: usize, spread: &Spread) -> Self {
+        let others = (first + beyond) as f64;
+        if others == 0.0 {
+            return Reach { nodes: 1, ..Reach::default() };
+        }
+        let (near, far) = (first as f64 / others, beyond as f64 / others);
+        let term = |share: f64| if share > 0.0 { -share * share.log2() } else { 0.0 };
+        Reach {
+            nodes: 1 + first + beyond,
+            total_depth: first as f64 + beyond as f64 * spread.mean_depth,
+            entropy: term(near) + term(far) + far * spread.entropy,
+            log_factorial: near * log_factorial(1) + far * spread.log_factorial,
+        }
+    }
+
     fn values(&self) -> DepthValues {
         if self.nodes <= 1 {
             return NOTHING_REACHED;

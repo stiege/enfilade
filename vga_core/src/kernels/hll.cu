@@ -266,10 +266,9 @@ __global__ void hll_decode_union_kernel(
 // ─── Kernel 4: Accumulate distances and check convergence ────────────
 /// One thread per node.
 /// sum_s_log_s accumulates Σ s_t·log2(s_t) over the per-depth shell sizes
-/// s_t = card_t − card_{t−1}; the depth-distribution entropy is then
-/// log2(R) − sum_s_log_s / R with R the number of reached nodes (see
-/// snapshot_columns in hyperball/run.rs). iteration == 0 means "convergence
-/// check only" (hop 1 was seeded exactly on the host).
+/// s_t = card_t − card_{t−1}, for the entropy (see spread_beyond_first in
+/// hyperball/run.rs). iteration == 0 means "convergence check only": the
+/// sums leave out hop 1, which the host knows exactly.
 __global__ void hll_accumulate_kernel(
     const double* __restrict__ old_cardinalities,
     const double* __restrict__ new_cardinalities,

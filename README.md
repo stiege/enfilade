@@ -80,9 +80,11 @@ them, the size and time model, the output columns and troubleshooting.
 ## Limits
 
 - The large-scale backends estimate the global measures. At the default
-  precision (p=10), node counts are within about 3%. Integration values can be
-  far off in small areas: use the `exact` backend there. Connectivity and
-  control are exact in every backend.
+  precision (p=10), mean depth is usually within 1%, and Integration [HH]
+  within 3% for a radius of 750 m or more. In smaller areas it's typically
+  about 6% off, and up to 28% in tests: use the `exact` backend if the values
+  themselves matter.
+  Connectivity and control are exact in every backend.
 - The wgpu backend holds up to 33.5M cells at p=10, if the GPU has the memory.
 - Pockets of space enclosed by buildings are kept as separate components, with
   extreme integration values. Filter them on `Visual Component Size`.

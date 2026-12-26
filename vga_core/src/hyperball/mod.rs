@@ -104,8 +104,3 @@ pub fn estimate_measures(
     let mut backend = method.start(graph, precision)?;
     run::run(graph, backend.as_mut(), steps, watch)
 }
-
-/// s log2 s, or 0 for nothing.
-fn shell_term(size: f64) -> f64 {
-    if size > 0.0 { size * size.log2() } else { 0.0 }
-}

@@ -30,7 +30,7 @@ wheels = [
 
 [[package]]
 name = "enfilade"
-version = "0.3.0"
+version = "0.3.1"
 source = { virtual = "." }
 dependencies = [
     { name = "numpy" },
@@ -437,5 +437,5 @@ wheels = [
 
 [[package]]
 name = "vga-core"
-version = "0.3.0"
+version = "0.3.1"
 source = { directory = "vga_core" }

@@ -12,7 +12,8 @@ use crate::components::Components;
 const STILL_GROWING: f64 = 0.5;
 const WARM_UP_STEPS: usize = 3;
 
-/// Totals over the steps so far, for each node.
+/// Totals over the steps so far, for each node. They leave out the first step, which is known
+/// exactly: a node's neighbours are one step away.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sums {
     /// Steps to each node reached, added up.
@@ -25,10 +26,11 @@ pub struct Sums {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
     pub step: usize,
-    /// Nodes each node has reached, itself included.
+    /// Nodes each node has reached, itself included, as counted.
     pub reached: Vec<f64>,
     pub sums: Sums,
-    /// log2((d + 1)!) for each node reached at depth d, added up. Gives the relativised entropy.
+    /// log2((d + 1)!) for each node reached at depth d, added up as in `sums`. Gives the
+    /// relativised entropy.
     pub log_factorials: Vec<f64>,
 }
 

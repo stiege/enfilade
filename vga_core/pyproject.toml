@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "vga_core"
-version = "0.3.0"
+version = "0.3.1"
 description = "Enfilade's engine: Visibility Graph Analysis in Rust (PyO3)"
 license = { text = "GPL-3.0-or-later" }
 requires-python = ">=3.9"

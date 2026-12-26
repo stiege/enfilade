@@ -294,9 +294,6 @@ impl Buffers {
         let counters = gpu
             .allocating(|| [shards.allocate(gpu, "counters a"), shards.allocate(gpu, "counters b")])
             .map_err(|e| format!("the counters don't fit on '{}': {e}", gpu.name))?;
-        // The first step is known exactly: a node's neighbours are one step away
-        let depths: Vec<f32> = graph.degrees.iter().map(|&d| d as f32).collect();
-        let shells: Vec<f32> = depths.iter().map(|&d| if d > 0.0 { d * d.log2() } else { 0.0 }).collect();
         let offsets: Vec<u32> = graph.byte_offsets.iter().map(|&o| o as u32).collect();
         let for_mailbox = BufferUsages::MAP_READ | BufferUsages::COPY_DST;
         Ok(Buffers {
@@ -309,8 +306,8 @@ impl Buffers {
             reached: [gpu.empty("reached a", n * 4, read_write()), gpu.empty("reached b", n * 4, read_write())],
             offsets: gpu.filled("offsets", &offsets, STORAGE),
             degrees: gpu.filled("degrees", &graph.degrees, STORAGE),
-            depths: gpu.filled("depths", &depths, read_write()),
-            shells: gpu.filled("shells", &shells, read_write()),
+            depths: gpu.empty("depths", n * 4, read_write()),
+            shells: gpu.empty("shells", n * 4, read_write()),
             changed: gpu.empty("changed", 4, read_write()),
             raw_estimates: gpu.filled("raw estimates", &to_f32(estimator.bias.raw_estimates), STORAGE),
             biases: gpu.filled("biases", &to_f32(estimator.bias.biases), STORAGE),
@@ -504,7 +501,7 @@ impl<'a> WgpuBackend<'a> {
 impl Backend for WgpuBackend<'_> {
     fn grow(&mut self, step: usize) -> Result<Growth, String> {
         self.join_all();
-        // The first step's sums are there already, so 0 tells the kernel only to look for changes
+        // The sums leave out the first step, so 0 tells the kernel only to look for changes
         self.settings.step = if step == 1 { 0 } else { step as u32 };
         self.send_settings();
         self.gpu.queue.write_buffer(&self.buffers.changed, 0, &[0; 4]);

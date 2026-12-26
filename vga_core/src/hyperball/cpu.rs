@@ -1,6 +1,6 @@
 //! HyperBall on the CPU.
 
-use super::{shell_term, Backend, Growth};
+use super::{Backend, Growth};
 use crate::edge::Sums;
 use crate::graph::VisibilityGraph;
 use crate::hll::{self, Estimator};
@@ -75,9 +75,9 @@ impl Backend for CpuBackend<'_> {
         let mut any = false;
         for (node, (now, before)) in reached.iter().zip(&self.reached).enumerate() {
             let new = now - before;
-            if new > 0.0 {
+            if new > 0.0 && step > 1 {
                 self.sums.depths[node] += step as f64 * new;
-                self.sums.shells[node] += shell_term(new);
+                self.sums.shells[node] += new * new.log2();
             }
             any |= new > NEW_NODE;
         }

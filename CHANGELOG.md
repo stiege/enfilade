@@ -1,5 +1,14 @@
 # Changes
 
+## 0.3.1
+
+More accurate estimates. Exact results haven't changed.
+
+- Estimates now start from what each cell sees, which is known exactly, and add
+  the growth in reach since. On 20 test plans the average error in Integration
+  [HH] fell from about 15% to 6%. Rankings by integration and entropy are much
+  closer to depthmapX's.
+
 ## 0.3.0
 
 The first public release. Visibility graph analysis in QGIS, from a single floor

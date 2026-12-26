@@ -4,7 +4,7 @@
 //! free, they go in unified memory instead, which can spill into the computer's own at
 //! the cost of speed; that is logged. The encoded graph is sent in batches every step.
 
-use super::{shell_term, Backend, Growth, BATCH_NODES};
+use super::{Backend, Growth, BATCH_NODES};
 use crate::edge::Sums;
 use crate::graph::VisibilityGraph;
 use crate::hll::{self, Estimator};
@@ -197,16 +197,13 @@ impl State {
     fn new(context: &Arc<CudaContext>, graph: &VisibilityGraph, precision: u8) -> Driver<Self> {
         let (stream, n) = (context.default_stream(), graph.n_nodes());
         let [counters, next_counters] = Counters::pair(context, n * hll::bytes_per_counter(precision))?;
-        // The first step is known exactly: a node's neighbours are one step away
-        let depths: Vec<f64> = graph.degrees.iter().map(|&d| d as f64).collect();
-        let shells: Vec<f64> = depths.iter().map(|&d| shell_term(d)).collect();
         Ok(State {
             counters,
             next_counters,
             reached: stream.alloc_zeros(n)?,
             next_reached: stream.alloc_zeros(n)?,
-            depths: stream.memcpy_stod(&depths)?,
-            shells: stream.memcpy_stod(&shells)?,
+            depths: stream.alloc_zeros(n)?,
+            shells: stream.alloc_zeros(n)?,
         })
     }
 
@@ -309,7 +306,7 @@ impl<'a> CudaBackend<'a> {
 
     /// Add the step's growth to the sums. Returns whether there was any.
     fn accumulate(&mut self, step: usize) -> Driver<bool> {
-        // The first step's sums are there already, so 0 tells the kernel only to look for changes
+        // The sums leave out the first step, so 0 tells the kernel only to look for changes
         let step = if step == 1 { 0u32 } else { step as u32 };
         self.stream.memset_zeros(&mut self.changed)?;
         let mut launch = self.stream.launch_builder(&self.kernels.accumulate);

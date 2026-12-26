@@ -99,12 +99,13 @@ Other layers are reprojected to it.
   `wgpu` for anything bigger: the GPU (Metal on a Mac). `cpu` is the same
   estimate without a GPU and much slower. `cuda` is NVIDIA-only and not
   available on a Mac.
-- **Precision.** p=10 is the default. Node counts are within about 3%, and mean
-  depth is usually within about 2%. Integration [HH] depends on the size of the area. In 20
-  test areas its median error was 1–2% for a radius of 750 m or more, but 3–77%
-  in smaller ones, where nearly everything is a step or two away. Use `exact`
-  there. p=12 roughly halves the errors, but needs 4× the memory and ~3.8× the
-  time.
+- **Precision.** p=10 is the default. Against depthmapX on 20 test plans, the
+  median error in mean depth was 0.1–2.8%. In Integration [HH] it was 1–3% for
+  a radius of 750 m or more, and up to 28% in smaller areas: where nearly everything
+  is one step away, integration magnifies any error in depth. Rankings hold up
+  better (Spearman 0.97 on average, 0.89 at worst). Use `exact` for small areas where the values
+  themselves matter. p=12 more than halves most errors, but needs 4× the memory
+  and ~3.8× the time.
 - **Radius and depth.** With a depth limit of 3, use a radius of at least
   150 m in a city: 100 m left sightline streak artefacts in Singapore, 150 m
   matched 300 m. Keep to about 5 steps for part of a city: beyond that, results
