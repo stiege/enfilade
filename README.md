@@ -22,6 +22,7 @@ over [the whole island](docs/images/singapore.jpg).*
 - **Cities:** global measures are estimated with HyperBall on the GPU, through
   Vulkan, Metal or DX12. All of Singapore at 5 m (20.2M cells, 16.6B edges,
   150 m radius, depth 3) took 18 minutes on an M4 Pro MacBook Pro.
+  [Where the time goes](docs/PERFORMANCE.md) shows how we made it faster.
 - **Several scales at once:** one run can save results at 2, 3 and 5 visual
   steps, each with its own map. [How many steps?](docs/DEPTH.md) explains why
   more isn't better.
